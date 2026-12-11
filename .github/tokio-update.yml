@@ -1,0 +1,126 @@
+# tokio-update ブランチに push されたら、Cargo.toml の版（-tokio.X.Y.Z のような接尾辞付き）のタグがまだ無いときだけ、
+# テストして Linux musl 版（x86_64・aarch64）をビルドし、その commit にタグとリリースを作って添付する。
+# 外部の action はコミット SHA で固定する。書き込み権限は最後の添付だけに持たせる。
+name: tokio-update release
+
+on:
+  push:
+    branches: [tokio-update]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tokio-update-release
+  cancel-in-progress: false
+
+env:
+  BIN_NAME: tmux-mcp-rs
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+
+      - name: Decide whether to release
+        id: plan
+        run: |
+          version=$(cargo metadata --no-deps --locked --format-version 1 \
+            | jq -r '.packages[] | select(.name == "tmux-mcp-rs") | .version')
+          tag="v${version}"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          if [[ "$version" != *-* ]]; then
+            echo "version ${version} has no pre-release suffix; nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --tags "https://github.com/${GITHUB_REPOSITORY}" "refs/tags/${tag}" >/dev/null; then
+            echo "tag ${tag} already exists; nothing to release"
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            grep -A1 '^name = "tokio"$' Cargo.lock
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    name: Test
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+
+      - name: Run tests
+        run: cargo test --locked --lib --bins --test cli --test search
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: [plan, test]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: taiki-e/setup-cross-toolchain-action@badc3f6f9c8610857f621ec458a1507c54bf4484 # v1.44.1
+        with:
+          target: ${{ matrix.target }}
+
+      - name: Build
+        run: TARGET=${{ matrix.target }} scripts/build-release.sh
+
+      - name: Package
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: TARGET=${{ matrix.target }} VERSION=${TAG#v} scripts/package-release.sh
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Tag and release
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.plan.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          prerelease: true
+          make_latest: false
+          body: |
+            上流 v0.6.0 のコードに、tokio 1.52.3 を固定した Cargo.lock を当ててビルドした Linux musl 版。
+            tokio 1.52.0 の spawn_blocking の停止（tokio-rs/tokio#8056）で、標準入出力の応答が次の入力まで出ないことがあるのを避ける。
+            上流: https://github.com/bnomei/tmux-mcp
