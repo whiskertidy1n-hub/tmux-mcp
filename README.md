@@ -1,5 +1,9 @@
 # tmux-mcp-rs
 
+> **このブランチについて:** 上流 [bnomei/tmux-mcp](https://github.com/bnomei/tmux-mcp) の v0.6.0 に、tokio 1.52.3 を固定した Cargo.lock を当てたもの（版は `0.6.0-tokio.1.52.3`）。
+> tokio 1.52.0 の spawn_blocking の停止（[tokio-rs/tokio#8056](https://github.com/tokio-rs/tokio/issues/8056)）で、標準入出力の応答が次の入力まで出ないことがあるのを避ける。
+> 配布は Linux musl 版（x86_64・aarch64）だけ。このブランチに push すると、その版のタグがまだ無ければ `.github/workflows/tokio-update.yml` がタグとリリースを作る。以下は上流の README のまま。
+
 [![Crates.io Version](https://img.shields.io/crates/v/tmux-mcp-rs)](https://crates.io/crates/tmux-mcp-rs)
 [![CI](https://img.shields.io/github/actions/workflow/status/bnomei/tmux-mcp/ci.yml?branch=main)](https://github.com/bnomei/tmux-mcp/actions/workflows/ci.yml)
 [![Crates.io Downloads](https://img.shields.io/crates/d/tmux-mcp-rs)](https://crates.io/crates/tmux-mcp-rs)
